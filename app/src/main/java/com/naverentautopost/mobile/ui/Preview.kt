@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.naverentautopost.mobile.data.Block
 import com.naverentautopost.mobile.data.Manuscript
 import com.naverentautopost.mobile.data.Run
+import com.naverentautopost.mobile.data.Schedule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -54,7 +55,7 @@ private val Muted = Color(0xFF888888)
 fun LazyListScope.manuscriptItems(m: Manuscript, onLink: (String) -> Unit) {
     item(key = "title") {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text("${m.ref} · 예정일 ${m.scheduled} · 사진 ${m.photoCount}장", color = Muted, fontSize = 12.sp)
+            Text("${m.ref} · 예정 ${Schedule.label(m.scheduled, m.scheduledTime)} · 사진 ${m.photoCount}장", color = Muted, fontSize = 12.sp)
             Spacer(Modifier.height(6.dp))
             Text(m.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
             Spacer(Modifier.height(12.dp))

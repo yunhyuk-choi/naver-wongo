@@ -4,12 +4,14 @@ import com.naverentautopost.mobile.data.Block
 import com.naverentautopost.mobile.data.ManuscriptException
 import com.naverentautopost.mobile.data.ManuscriptName
 import com.naverentautopost.mobile.data.Manuscripts
+import com.naverentautopost.mobile.data.Schedule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalTime
 
 /** 원고 파싱 — 정본 `app/outbox.py validate` 와 같은 기준. */
 class ManuscriptTest {
@@ -23,6 +25,7 @@ class ManuscriptTest {
         assertEquals("t1", m.ref)
         assertEquals("topic", m.kind)
         assertEquals(LocalDate.of(2026, 12, 26), m.scheduled)
+        assertNull(m.scheduledTime)   // 시각 없는 예전 원고도 그대로 읽힌다
         assertTrue(m.title.isNotBlank())
         assertEquals(2, m.photoCount)
         assertTrue(m.blocks.first() is Block.Quote)
@@ -110,5 +113,60 @@ class ManuscriptTest {
         assertNull(ManuscriptName.parse("published.txt"))
         assertNull(ManuscriptName.parse("2026-13-40_t1_x.json"))
         assertNull(ManuscriptName.parse("notes.json"))
+    }
+
+    // ---------------------------------------------------------- 발행 예정 시각 (PC `parse_time` 과 같은 규칙)
+    private fun withTime(v: String) = rich.replace("\"scheduled\":\"2026-12-28\",", "\"scheduled\":\"2026-12-28\",\"scheduled_time\":$v,")
+
+    @Test
+    fun readsOptionalScheduledTime() {
+        assertEquals(LocalTime.of(13, 0), Manuscripts.parse(withTime("\"13:00\"").toByteArray()).scheduledTime)
+        assertEquals(LocalTime.of(0, 5), Manuscripts.parse(withTime("\" 00:05 \"").toByteArray()).scheduledTime)
+        assertEquals(LocalTime.of(23, 59), Manuscripts.parse(withTime("\"23:59\"").toByteArray()).scheduledTime)
+        assertNull(Manuscripts.parse(withTime("null").toByteArray()).scheduledTime)
+        assertNull(Manuscripts.parse(withTime("\"\"").toByteArray()).scheduledTime)
+        assertNull(Manuscripts.parse(rich.toByteArray()).scheduledTime)
+    }
+
+    @Test
+    fun refusesMalformedScheduledTimeLikeThePcValidator() {
+        for (bad in listOf("\"24:00\"", "\"1:00\"", "\"13:60\"", "\"1300\"", "\"13:00:00\"", "\"13시\"", "\"5pm\"", "1700", "true", "{}", "[]")) {
+            refuses(withTime(bad), "예정 시각")
+        }
+    }
+
+    @Test
+    fun readsBothFileNameShapes() {
+        val t = ManuscriptName.parse("2026-12-15_1300_t11369_제목-요약.json")!!
+        assertEquals(LocalDate.of(2026, 12, 15), t.scheduled)
+        assertEquals(LocalTime.of(13, 0), t.time)
+        assertEquals("t11369", t.ref)
+        assertEquals("제목-요약", t.slug)
+        val old = ManuscriptName.parse("2026-12-15_t11369_제목-요약.json")!!
+        assertNull(old.time)
+        assertEquals("t11369", old.ref)
+        assertEquals("제목-요약", old.slug)
+        assertEquals("b5", ManuscriptName.parse("2026-12-19_1000_B5_x.json")!!.ref)
+        assertNull(ManuscriptName.parse("2026-12-15_2500_t1_x.json"))
+        assertNull(ManuscriptName.parse("2026-12-15_1360_t1_x.json"))
+        assertNull(ManuscriptName.parse("2026-12-15_130_t1_x.json"))
+    }
+
+    @Test
+    fun scheduleLabelShowsDateWeekdayAndTime() {
+        assertEquals("12/15 (화) 13:00", Schedule.label(LocalDate.of(2026, 12, 15), LocalTime.of(13, 0)))
+        assertEquals("12/15 (화)", Schedule.label(LocalDate.of(2026, 12, 15), null))
+        assertEquals("12/19 (토) 08:05", Schedule.label(LocalDate.of(2026, 12, 19), LocalTime.of(8, 5)))
+        assertEquals("1/1 (금)", Schedule.label(LocalDate.of(2027, 1, 1), null))
+    }
+
+    @Test
+    fun sortsByDateThenTime() {
+        val names = listOf(
+            "2026-12-16_0800_t11533_c.json", "2026-12-15_1700_t11366_b.json", "2026-12-15_t1_old.json",
+            "2026-12-15_0800_t11530_a.json", "2026-12-14_1700_t11342_z.json", "2026-12-15_1300_t11369_m.json",
+        )
+        val sorted = names.mapNotNull { ManuscriptName.parse(it) }.sortedBy { Schedule.sortKey(it.scheduled, it.time) }.map { it.ref }
+        assertEquals(listOf("t11342", "t1", "t11530", "t11369", "t11366", "t11533"), sorted)
     }
 }

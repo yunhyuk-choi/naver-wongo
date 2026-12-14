@@ -182,7 +182,7 @@ private fun HomeScreen(vm: AppViewModel, actions: Actions) {
                     Text("${g.label} (${list.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp,
                         modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
                 }
-                items(if (g == Group.DONE) list.sortedByDescending { it.scheduled } else list, key = { it.name }) { e ->
+                items(if (g == Group.DONE) list.sortedByDescending { it.sortKey } else list, key = { it.name }) { e ->
                     EntryRow(e, g) { vm.open(e) }
                 }
             }
@@ -208,7 +208,7 @@ private fun Badge(text: String, color: Color) {
 private fun EntryRow(e: OutboxEntry, g: Group, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("${e.scheduled}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(e.scheduleLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             Text(e.ref, fontSize = 13.sp, color = Color(0xFF666666), fontFamily = FontFamily.Monospace)
             when (g) {
                 Group.TODAY -> Badge("오늘", Color(0xFF7048E8))
@@ -331,7 +331,7 @@ private fun RecordScreen(vm: AppViewModel, url: String) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(e.ref, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.width(64.dp))
-                    Text("${e.scheduled}", fontSize = 13.sp)
+                    Text(e.scheduleLabel, fontSize = 13.sp)
                     Text(e.title, fontSize = 13.sp, maxLines = 1)
                 }
             }

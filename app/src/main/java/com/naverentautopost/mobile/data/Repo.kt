@@ -16,11 +16,13 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
 import java.time.LocalDate
+import java.time.LocalTime
 
 /** 목록 한 줄 — 원격 목록(마지막으로 본 것)과 로컬 캐시를 합친 것. */
 data class OutboxEntry(
     val name: String,
     val scheduled: LocalDate,
+    val time: LocalTime?,       // 파일 이름의 예정 시각 — 없으면 null(날짜만 있는 예전 원고)
     val ref: String,
     val title: String,          // 내려받았으면 원고의 제목, 아니면 파일 이름의 제목 요약
     val remoteSize: Long,       // 0 = 원격에 없음(오프라인 캐시만)
@@ -28,7 +30,11 @@ data class OutboxEntry(
     val stale: Boolean,         // 캐시가 원격과 크기가 다르다 — 다시 받아야 한다
     val photos: Int,
     val published: PublishEntry?,
-)
+) {
+    /** 「12/15 (화) 13:00」 · 시각 없으면 「12/15 (화)」. */
+    val scheduleLabel: String get() = Schedule.label(scheduled, time)
+    val sortKey: Long get() = Schedule.sortKey(scheduled, time)
+}
 
 class Repo(private val context: Context) {
     val tokens = TokenStore(context)
@@ -109,6 +115,7 @@ class Repo(private val context: Context) {
             OutboxEntry(
                 name = name,
                 scheduled = n.scheduled,
+                time = n.time,
                 ref = n.ref,
                 title = m?.first?.takeIf { it.isNotEmpty() } ?: n.slug.replace('-', ' '),
                 remoteSize = r?.size ?: 0,
@@ -117,7 +124,7 @@ class Repo(private val context: Context) {
                 photos = m?.second ?: 0,
                 published = log[n.ref],
             )
-        }.sortedWith(compareBy<OutboxEntry> { it.scheduled }.thenBy { it.ref })
+        }.sortedWith(compareBy<OutboxEntry> { it.sortKey }.thenBy { it.ref })
     }
 
     /** OneDrive 목록을 다시 보고, 원격에서 사라진(다시 내보내져 이름이 바뀐) 캐시는 지운다. 발행 기록도 맞춘다. */

@@ -10,6 +10,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.TextStyle
+import java.util.Locale
 
 /**
  * 원고 파일(`nea-manuscript/1`) — 정본은 PC 레포의 `app/outbox.py` 다.
@@ -18,6 +21,8 @@ import java.time.LocalDate
  *  - schema 가 `nea-manuscript/` 로 시작
  *  - ref(`t123`·`b5`)와 kind·id 가 맞는다
  *  - scheduled 가 날짜
+ *  - (선택) scheduled_time 은 없거나·null·빈 값이면 시각 없음, 있으면 24시간 `HH:MM`
+ *    (`app/outbox.py parse_time` 과 같은 규칙 — 두 자리 시 00~23 : 두 자리 분 00~59)
  *  - payload.blocks 가 비어 있지 않고, 사진 블록마다 `data:image/…` 바이트가 있다
  *
  * 블록 모양의 정본은 `app/publish.py` 머리말 「문서 블록 계약」이다.
@@ -65,6 +70,8 @@ data class Manuscript(
     val id: Int,
     val ref: String,
     val scheduled: LocalDate,
+    /** 발행 예정 시각 — 원고에 없으면 null(날짜만 있는 예전 원고). */
+    val scheduledTime: LocalTime?,
     val title: String,
     val exportedAt: String,
     val uploaderVersion: String,
@@ -78,6 +85,16 @@ object Manuscripts {
     const val SCHEMA_PREFIX = "nea-manuscript/"
     private val json = Json { ignoreUnknownKeys = true }
     private val REF = Regex("([tb])(\\d+)")
+    private val TIME = Regex("([01]\\d|2[0-3]):([0-5]\\d)")
+
+    /** 예정 시각 `HH:MM` -> LocalTime. 비면 null. 모양이 틀리면 예외(PC `parse_time` 과 같은 규칙). */
+    fun parseTime(raw: String?): LocalTime? {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return null
+        val m = TIME.matchEntire(s)
+            ?: throw ManuscriptException("예정 시각 모양이 아니다: '$raw' (예: 13:00 — 24시간 HH:MM)")
+        return LocalTime.of(m.groupValues[1].toInt(), m.groupValues[2].toInt())
+    }
 
     /** `t123` -> ("topic", 123). 모양이 틀리면 예외. */
     fun parseRef(ref: String): Pair<String, Int> {
@@ -112,6 +129,9 @@ object Manuscripts {
         } catch (e: Exception) {
             throw ManuscriptException("예정일 모양이 아니다: '${doc.str("scheduled")}'")
         }
+        val rawTime = doc["scheduled_time"]
+        if (rawTime != null && rawTime !is JsonPrimitive) throw ManuscriptException("예정 시각 모양이 아니다: '$rawTime'")
+        val scheduledTime = parseTime(rawTime?.strOrNull())
         val payload = doc["payload"] as? JsonObject ?: throw ManuscriptException("원고에 본문 블록이 없다")
         val rawBlocks = payload["blocks"] as? JsonArray
         if (rawBlocks == null || rawBlocks.isEmpty()) throw ManuscriptException("원고에 본문 블록이 없다")
@@ -128,6 +148,7 @@ object Manuscripts {
             id = id,
             ref = "${ref.trim().lowercase()}",
             scheduled = scheduled,
+            scheduledTime = scheduledTime,
             title = title,
             exportedAt = doc.str("exported_at"),
             uploaderVersion = doc.str("uploader_version"),
@@ -194,17 +215,38 @@ object Manuscripts {
 }
 
 /**
- * 파일 이름 `2026-12-26_t123_제목요약.json` (`app/outbox.py filename_for`) -> 목록용 정보.
- * 내려받기 전에도 목록을 예정일순으로 세울 수 있게 이름만으로 읽는다.
+ * 파일 이름 (`app/outbox.py filename_for`) -> 목록용 정보. 두 모양을 다 읽는다:
+ *  - `2026-12-15_1300_t123_제목요약.json` — 예정 시각 있음
+ *  - `2026-12-15_t123_제목요약.json`      — 시각 없음(예전 모양)
+ * 내려받기 전에도 목록을 예정일·시각순으로 세울 수 있게 이름만으로 읽는다.
  */
-data class ManuscriptName(val scheduled: LocalDate, val ref: String, val slug: String) {
+data class ManuscriptName(val scheduled: LocalDate, val ref: String, val slug: String, val time: LocalTime? = null) {
     companion object {
-        private val NAME = Regex("^(\\d{4}-\\d{2}-\\d{2})_([tb]\\d+)_(.*)\\.json$", RegexOption.IGNORE_CASE)
+        private val NAME = Regex("^(\\d{4}-\\d{2}-\\d{2})(?:_(\\d{2})(\\d{2}))?_([tb]\\d+)_(.*)\\.json$", RegexOption.IGNORE_CASE)
 
         fun parse(name: String): ManuscriptName? {
             val m = NAME.matchEntire(name) ?: return null
             val d = try { LocalDate.parse(m.groupValues[1]) } catch (e: Exception) { return null }
-            return ManuscriptName(d, m.groupValues[2].lowercase(), m.groupValues[3])
+            val t = if (m.groupValues[2].isEmpty()) null else {
+                val h = m.groupValues[2].toInt()
+                val mi = m.groupValues[3].toInt()
+                if (h > 23 || mi > 59) return null
+                LocalTime.of(h, mi)
+            }
+            return ManuscriptName(d, m.groupValues[4].lowercase(), m.groupValues[5], t)
         }
     }
+}
+
+/** 목록·미리보기의 예정 표시 — 「12/15 (화) 13:00」, 시각이 없으면 「12/15 (화)」. */
+object Schedule {
+    fun label(date: LocalDate, time: LocalTime?): String {
+        val dow = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.KOREAN)
+        val day = "%d/%d (%s)".format(date.monthValue, date.dayOfMonth, dow)
+        return if (time == null) day else "%s %02d:%02d".format(day, time.hour, time.minute)
+    }
+
+    /** 날짜+시각 정렬 키 — 같은 날이면 시각 없는 원고가 앞에 선다. */
+    fun sortKey(date: LocalDate, time: LocalTime?): Long =
+        date.toEpochDay() * 2000 + (time?.let { 1 + it.hour * 60 + it.minute } ?: 0)
 }
