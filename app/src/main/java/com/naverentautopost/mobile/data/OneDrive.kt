@@ -36,6 +36,12 @@ object Graph {
 open class OneDriveException(message: String) : Exception(message)
 class NotConnectedException(message: String) : OneDriveException(message)
 
+/**
+ * 서버 응답을 못 받은 실패(DNS·연결·타임아웃 등 IOException) — **일시 오류**일 수 있다.
+ * 예: 앱이 백그라운드로 가 OS 가 네트워크를 막은 동안. 문구에는 호스트 이름만 싣는다.
+ */
+class NetworkException(message: String) : OneDriveException(message)
+
 class HttpResp(val status: Int, val body: ByteArray, val headers: Map<String, String> = emptyMap()) {
     fun text(): String = String(body, Charsets.UTF_8)
 }
@@ -48,8 +54,12 @@ fun interface Http {
 /** HttpURLConnection 구현. **리디렉트를 따라가지 않는다** — Authorization 이 다른 호스트로 새지 않게. */
 object UrlConnectionHttp : Http {
     override fun request(method: String, url: String, headers: Map<String, String>, body: ByteArray?, timeoutMs: Int): HttpResp {
+        // ⚠️ 문구에는 **호스트 이름만** — 경로·쿼리(다운로드 주소는 그 자체가 자격증명이다)는 싣지 않는다.
+        val where = hostOf(url)?.let { "$method $it" } ?: method
         val c = try {
             URL(url).openConnection() as HttpURLConnection
+        } catch (e: IOException) {
+            throw NetworkException("네트워크 실패 ($where): ${e.javaClass.simpleName}")
         } catch (e: Exception) {
             throw OneDriveException("네트워크 실패 ($method)")
         }
@@ -75,11 +85,18 @@ object UrlConnectionHttp : Http {
             val hs = c.headerFields.filterKeys { it != null }.mapValues { it.value.firstOrNull() ?: "" }
             return HttpResp(status, bytes, hs)
         } catch (e: IOException) {
-            // ⚠️ 주소를 싣지 않는다 — 다운로드 주소는 그 자체가 자격증명이다.
-            throw OneDriveException("네트워크 실패 ($method): ${e.javaClass.simpleName}")
+            // ⚠️ 주소를 싣지 않는다(호스트 이름만) — 다운로드 주소는 그 자체가 자격증명이다.
+            throw NetworkException("네트워크 실패 ($where): ${e.javaClass.simpleName}")
         } finally {
             c.disconnect()
         }
+    }
+
+    /** 주소의 호스트 이름만. 이상한 주소면 null(아무것도 싣지 않는다). */
+    internal fun hostOf(url: String): String? = try {
+        URL(url).host?.takeIf { h -> h.isNotEmpty() && h.all { it.isLetterOrDigit() || it == '.' || it == '-' } }
+    } catch (e: Exception) {
+        null
     }
 }
 

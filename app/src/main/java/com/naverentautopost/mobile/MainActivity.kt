@@ -47,6 +47,12 @@ class MainActivity : ComponentActivity(), Actions {
         if (savedInstanceState == null) handleShare(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 브라우저에서 코드를 넣고 돌아왔으면 기다리지 말고 바로 로그인 완료를 확인한다.
+        vm.onAppResumed()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleShare(intent)

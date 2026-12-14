@@ -10,18 +10,23 @@ import androidx.lifecycle.viewModelScope
 import com.naverentautopost.mobile.BuildConfig
 import com.naverentautopost.mobile.data.AppVersion
 import com.naverentautopost.mobile.data.DeviceCode
+import com.naverentautopost.mobile.data.DeviceLogin
+import com.naverentautopost.mobile.data.LoginOutcome
+import com.naverentautopost.mobile.data.LoginWait
 import com.naverentautopost.mobile.data.Manuscript
 import com.naverentautopost.mobile.data.NotConnectedException
 import com.naverentautopost.mobile.data.OutboxEntry
-import com.naverentautopost.mobile.data.PollResult
 import com.naverentautopost.mobile.data.PublishEntry
 import com.naverentautopost.mobile.data.PublishLog
 import com.naverentautopost.mobile.data.Repo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 sealed interface Screen {
@@ -142,45 +147,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ------------------------------------------------------------- 로그인
+    /** 앱 복귀 때 기다리던 poll 을 일찍 깨운다(쌓이지 않게 하나만). */
+    private val loginWake = Channel<Unit>(Channel.CONFLATED)
+
+    private suspend fun loginWait(ms: Long) {
+        withTimeoutOrNull(ms) { loginWake.receive() }
+    }
+
     fun startLogin() {
         push(Screen.Login)
         deviceCode = null
         loginStatus = "코드 받는 중…"
         loginJob?.cancel()
+        while (loginWake.tryReceive().isSuccess) Unit   // 지난 로그인의 깨우기 신호는 버린다
         loginJob = viewModelScope.launch {
             try {
-                val dc = withContext(Dispatchers.IO) { repo.drive.startDeviceLogin() }
+                val dc = DeviceLogin.retryOnNetwork(wait = { delay(it) }) {
+                    withContext(Dispatchers.IO) { repo.drive.startDeviceLogin() }
+                }
                 deviceCode = dc
-                loginStatus = "브라우저에서 코드를 넣고 **개인** Microsoft 계정으로 로그인해줘"
-                var interval = dc.intervalSec
-                val deadline = System.currentTimeMillis() + dc.expiresInSec * 1000L
-                while (System.currentTimeMillis() < deadline) {
-                    delay(interval * 1000L)
-                    when (val r = withContext(Dispatchers.IO) { repo.drive.pollDeviceLogin(dc) }) {
-                        PollResult.Pending -> Unit
-                        PollResult.SlowDown -> interval += 5
-                        PollResult.Done -> {
-                            connected = true
-                            deviceCode = null
-                            loginStatus = "로그인됐다"
-                            if (screen is Screen.Login) back()
-                            refresh()
-                            return@launch
+                val asking = "브라우저에서 코드를 넣고 **개인** Microsoft 계정으로 로그인해줘"
+                loginStatus = asking
+                val outcome = DeviceLogin.await(
+                    code = dc,
+                    poll = { withContext(Dispatchers.IO) { repo.drive.pollDeviceLogin(dc) } },
+                    wait = ::loginWait,
+                    onWait = { w ->
+                        loginStatus = when (w) {
+                            LoginWait.Pending -> asking
+                            LoginWait.Network -> "네트워크 대기 중 — 앱으로 돌아오면 이어서 확인한다"
                         }
-                        is PollResult.Failed -> {
-                            loginStatus = "로그인이 끝나지 않았다 (${r.reason}) — 다시 시도해줘"
-                            deviceCode = null
-                            return@launch
-                        }
+                    },
+                )
+                when (outcome) {
+                    LoginOutcome.Done -> {
+                        connected = true
+                        deviceCode = null
+                        loginStatus = "로그인됐다"
+                        if (screen is Screen.Login) back()
+                        refresh()
+                    }
+                    is LoginOutcome.Failed -> {
+                        loginStatus = "로그인이 끝나지 않았다 (${outcome.reason}) — 다시 시도해줘"
+                        deviceCode = null
+                    }
+                    LoginOutcome.Expired -> {
+                        loginStatus = "시간이 지났다 — 다시 시도해줘"
+                        deviceCode = null
                     }
                 }
-                loginStatus = "시간이 지났다 — 다시 시도해줘"
-                deviceCode = null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 loginStatus = e.message ?: "로그인 실패"
                 deviceCode = null
             }
         }
+    }
+
+    /** 앱이 다시 앞으로 왔다 — 기다리던 로그인이 있으면 바로 한 번 묻는다. */
+    fun onAppResumed() {
+        if (deviceCode != null && loginJob?.isActive == true) loginWake.trySend(Unit)
     }
 
     private fun cancelLogin() {
