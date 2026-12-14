@@ -1,0 +1,17 @@
+# 빌드 산출물
+build/
+.gradle/
+.kotlin/
+*.apk
+*.aab
+
+# 로컬 설정 · IDE
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# 서명 — 키스토어와 비밀번호는 절대 레포에 두지 않는다
+keystore.properties
+*.jks
+*.keystore

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- 종이 한 장 + 연필 줄 -->
+    <path android:fillColor="#FFFFFF" android:pathData="M36,28h28l10,10v42a2,2 0,0 1,-2 2H36a2,2 0,0 1,-2 -2V30a2,2 0,0 1,2 -2z" />
+    <path android:fillColor="#03C75A" android:pathData="M42,48h24v4H42zM42,58h24v4H42zM42,68h16v4H42z" />
+    <path android:fillColor="#B2F2BB" android:pathData="M64,28v10h10z" />
+</vector>
